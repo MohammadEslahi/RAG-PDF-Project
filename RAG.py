@@ -9,66 +9,39 @@ from openai import OpenAI
 load_dotenv()
 
 
-reader = PdfReader('symptoms.pdf')
+text_splitter = RecursiveCharacterTextSplitter(chunk_size=1100, chunk_overlap=100)
 
-documents = []
+pdf_reader = PdfReader('symptoms.pdf')
 
-for index, page in enumerate(reader.pages):
-    documents.append(reader.pages[index].extract_text())
-
-empty_page_counter = 0
-for doc in documents:
-    if not doc:
-        empty_page_counter += 1
-
-
-text_splitter = RecursiveCharacterTextSplitter(chunk_size = 1100, chunk_overlap = 100)
-
-
+all_docs = []
 all_chunks = []
 
-for index, doc in enumerate(documents):
-    x = text_splitter.split_text(doc)
-    for chunk in x:
-        all_chunks.append(
-            {'text':chunk, 'page': index+1}
-        )
+for page in pdf_reader.pages:
+    all_docs.append(page.extract_text())
 
+for index, doc in enumerate(all_docs):
+    splitter = text_splitter.split_text(doc)
+    for chunk in splitter:
+        all_chunks.append({'text':chunk, 'page':index+1})
 
-embeddings = HuggingFaceEmbeddings(model_name = 'sentence-transformers/all-MiniLM-L6-v2')
-
-chunk_embeddings = []
-
-for chunk in all_chunks:
-    vector = embeddings.embed_query(chunk['text'])
-    chunk_embeddings.append(vector)
+embedder = HuggingFaceEmbeddings(model_name='sentence-transformers/all-MiniLM-L6-v2')
 
 question = input('ask me a medical question: ')
 
-question_embedding = embeddings.embed_query(question)
-
-
 texts = [chunk['text'] for chunk in all_chunks]
+
 metadatas = [{'page':chunk['page']} for chunk in all_chunks]
 
-vectorstore = Chroma.from_texts(texts=texts,metadatas=metadatas,embedding=embeddings)
+vectorstore = Chroma.from_texts(metadatas=metadatas, texts=texts, embedding=embedder)
 
-results = vectorstore.similarity_search(question ,k=3)
-
+results = vectorstore.similarity_search(question, k=2)
 
 context = '\n\n'.join([result.page_content for result in results])
 
-prompt = f'''Answer the question based only on the following context:{context}, question:{question}'''
+prompt = f'give one-sentnce answers based on only these context: {context}. question={question}'
 
+client = OpenAI(base_url='https://api.groq.com/openai/v1', api_key=os.getenv('GROQ_API_KEY'))
 
-client = OpenAI(api_key=os.getenv('GROQ_API_KEY'), base_url='https://api.groq.com/openai/v1')
-
-
-response = client.chat.completions.create(
-    model = 'openai/gpt-oss-120b',
-    messages = [
-        {'role':'user', 'content': prompt}
-    ]
-)
+response = client.chat.completions.create(model='openai/gpt-oss-120b', messages=[{'role':'user', 'content':prompt}])
 
 print(response.choices[0].message.content)
